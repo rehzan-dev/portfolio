@@ -256,6 +256,10 @@ body.rehu-native .cursor-dot,body.rehu-native .cursor-ring{opacity:0!important}
 .msg.typing i:nth-child(3){animation-delay:.3s}
 @keyframes rehuTp{0%,60%,100%{transform:translateY(0);opacity:.35}30%{transform:translateY(-4px);opacity:1}}
 .rehu-callcaption{font-size:12.5px;color:#5a6274;min-height:17px;margin-top:5px;padding:0 10px;line-height:1.45}
+.rehu-callcaption .kpre{font-weight:700;color:#8a8f9e}
+.rehu-callcaption .kw{color:#a9b0c0;border-radius:6px;transition:color .15s,background-color .15s,box-shadow .15s}
+.rehu-callcaption .kw.done{color:#232a3d}
+.rehu-callcaption .kw.now{color:#fff;background:#2456e6;box-shadow:0 0 0 3px #2456e6}
 .msg-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:-4px 0 12px 2px;max-width:88%}
 .ma-label{font-size:11.5px;color:#8a93a8;font-weight:600;width:100%}
 .ma-btn{display:inline-flex;align-items:center;gap:5px;text-decoration:none;font-size:12.5px;font-weight:700;padding:8px 14px;border-radius:100px;border:1.5px solid #dfe5f5;background:#fff;color:#151515;transition:.25s;font-family:inherit}
@@ -995,7 +999,7 @@ function rehuHideCallPanel(){
   callPanel.style.transform = '';
 }
 $id('rehuChatBtn').addEventListener('click', ()=>{ rehuOpenPanel(chatPanel); rehuSetExpr('happy', true); rehuChatConnect(); });
-$id('rehuCallBtn').addEventListener('click', ()=>{ rehuOpenPanel(callPanel); });
+$id('rehuCallBtn').addEventListener('click', ()=>{ rehuTonePrime(); rehuOpenPanel(callPanel); });
 $id('rehuChatClose').addEventListener('click', ()=>rehuClosePanel(chatPanel));
 $id('rehuCallClose').addEventListener('click', ()=>{
   if(callLive || callStarting){ rehuHideCallPanel(); rehuSay('Call is still on — tap Call to go back!', 2600); }
@@ -1141,7 +1145,86 @@ let rehuCallSec = 0, rehuCallInt = null;
 let callWS = null, callStream = null, callCtx = null, callMicSrc = null, callProc = null;
 let callMuted = false, callLive = false, callStarting = false, callPlayAt = 0, callSources = [], callSpeakingTO = null, callGen = 0;
 function rehuCallStatus(t){ $id('rehuCallStatus').textContent = t; }
-function rehuCaption(t){ $id('rehuCallCaption').textContent = t || ''; }
+function rehuCaption(t){ rehuKaraStop(true); $id('rehuCallCaption').textContent = t || ''; }
+
+/* karaoke word highlighting: words light up in sync with Rehu's voice.
+   Timing comes from the real audio schedule (callPlayAt = when queued
+   speech ends on the AudioContext clock), estimated from text length
+   until the audio chunks have all arrived. */
+let kara = null, karaTurnStartCtx = 0, karaLastChunkAt = 0;
+function rehuKaraStop(plain){
+  if(!kara) return;
+  cancelAnimationFrame(kara.raf);
+  if(plain) kara.spans.forEach(s=>s.classList.remove('now','done'));
+  kara = null;
+}
+function rehuKaraoke(text){
+  const hadPrev = !!kara;
+  rehuKaraStop(false);
+  const cap = $id('rehuCallCaption');
+  cap.textContent = '';
+  const pre = document.createElement('span');
+  pre.className = 'kpre'; pre.textContent = 'Rehu: ';
+  cap.appendChild(pre);
+  const words = text.split(/\s+/).filter(Boolean);
+  const spans = [], cum = [];
+  let totalW = 0;
+  words.forEach((w, i)=>{
+    const s = document.createElement('span');
+    s.className = 'kw'; s.textContent = w;
+    cap.appendChild(s); spans.push(s);
+    if(i < words.length - 1) cap.appendChild(document.createTextNode(' '));
+    let weight = w.length + 1;
+    if(/[,;:]$/.test(w)) weight += 2;
+    if(/[.!?]$/.test(w)) weight += 4;
+    totalW += weight; cum.push(totalW);
+  });
+  for(let i = 0; i < cum.length; i++) cum[i] /= totalW;
+  const estDur = Math.max(0.9, text.length / 15);
+  let startCtx = null;
+  if(callCtx){
+    const now = callCtx.currentTime;
+    if(callPlayAt > now + 0.05){
+      /* audio already playing: fresh turn -> speech began at turn start;
+         following sentence -> its audio sits at the end of the queue */
+      if(!hadPrev && karaTurnStartCtx && now - karaTurnStartCtx < 2.0) startCtx = karaTurnStartCtx;
+      else startCtx = Math.max(now, callPlayAt - estDur);
+    }
+  }
+  kara = {spans, cum, estDur, startCtx, raf:0, idx:-1, bornAt:performance.now(),
+          startWall: startCtx !== null && callCtx ? performance.now() - (callCtx.currentTime - startCtx) * 1000 : null};
+  const tick = ()=>{
+    if(!kara) return;
+    if(kara.startCtx === null){
+      /* first audio chunk sets the real start (see rehuPlayPCM);
+         safety net if no audio ever arrives */
+      if(callCtx && performance.now() - kara.bornAt > 1200){ kara.startCtx = callCtx.currentTime; kara.startWall = performance.now(); }
+      else { kara.raf = requestAnimationFrame(tick); return; }
+    }
+    const nowCtx = callCtx ? callCtx.currentTime : kara.startCtx;
+    /* wall clock as a floor: some audio clocks drift or stall */
+    const elapsed = Math.max(nowCtx - kara.startCtx,
+                             kara.startWall ? (performance.now() - kara.startWall) / 1000 : 0);
+    const audioDur = callPlayAt - kara.startCtx;
+    const chunksDone = performance.now() - karaLastChunkAt > 600;
+    const total = (chunksDone && audioDur > 0.3) ? audioDur : Math.max(kara.estDur, audioDur);
+    let p = total > 0 ? elapsed / total : 1;
+    if(!chunksDone) p = Math.min(p, 0.985);
+    p = Math.max(0, Math.min(1, p));
+    let idx = kara.cum.findIndex(c=>p < c);
+    if(idx === -1 || p >= 1) idx = kara.spans.length;
+    if(idx !== kara.idx){
+      kara.idx = idx;
+      kara.spans.forEach((s, i)=>{
+        s.classList.toggle('done', i < idx);
+        s.classList.toggle('now', i === idx);
+      });
+    }
+    if(p >= 1 && chunksDone){ kara = null; return; }
+    kara.raf = requestAnimationFrame(tick);
+  };
+  kara.raf = requestAnimationFrame(tick);
+}
 function rehuTimerStart(){
   rehuCallSec = 0; $id('rehuTimer').textContent = '0:00';
   clearInterval(rehuCallInt);
@@ -1155,6 +1238,34 @@ function rehuB64(bytes){
   for(let i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
   return btoa(s);
 }
+/* call connect / end chimes — soft WebAudio two-tones, no audio files.
+   Own context so closing the call context never cuts the end sound. */
+let rehuToneCtx = null;
+function rehuTonePrime(){
+  try{
+    if(!rehuToneCtx) rehuToneCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if(rehuToneCtx.state === 'suspended') rehuToneCtx.resume();
+  }catch(e){}
+}
+function rehuChime(up){
+  rehuTonePrime();
+  if(!rehuToneCtx) return;
+  try{
+    const t0 = rehuToneCtx.currentTime + 0.02;
+    const notes = up ? [659.25, 880] : [880, 659.25];
+    notes.forEach((freq, i)=>{
+      const osc = rehuToneCtx.createOscillator();
+      const gain = rehuToneCtx.createGain();
+      osc.type = 'sine'; osc.frequency.value = freq;
+      const start = t0 + i * 0.14;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(0.11, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.34);
+      osc.connect(gain); gain.connect(rehuToneCtx.destination);
+      osc.start(start); osc.stop(start + 0.36);
+    });
+  }catch(e){}
+}
 function rehuPlayPCM(b64){
   if(!callCtx || !b64) return;
   const bin = atob(b64), n = Math.floor(bin.length / 2);
@@ -1167,7 +1278,13 @@ function rehuPlayPCM(b64){
   const src = callCtx.createBufferSource();
   src.buffer = buf; src.connect(callCtx.destination);
   const now = callCtx.currentTime;
-  if(callPlayAt < now) callPlayAt = now + 0.03;
+  const wasIdle = callPlayAt < now;
+  if(wasIdle) callPlayAt = now + 0.03;
+  karaLastChunkAt = performance.now();
+  if(wasIdle){
+    karaTurnStartCtx = callPlayAt;
+    if(kara && kara.startCtx === null){ kara.startCtx = callPlayAt; kara.startWall = performance.now() + 30; }
+  }
   src.start(callPlayAt); callPlayAt += buf.duration;
   callSources.push(src);
   src.onended = ()=>{ callSources = callSources.filter(x => x !== src); };
@@ -1180,6 +1297,7 @@ function rehuPlayPCM(b64){
   }, Math.max(0, (callPlayAt - callCtx.currentTime) * 1000) + 150);
 }
 function rehuStopPlayback(){
+  rehuKaraStop(true);
   callSources.forEach(s=>{ try{ s.stop(); }catch(e){} });
   callSources = []; callPlayAt = 0;
   const face = document.querySelector('.rehu-callface');
@@ -1225,12 +1343,13 @@ async function rehuStartCall(){
     let m; try{ m = JSON.parse(ev.data); }catch(e){ return; }
     if(m.type === 'conversation_initiation_metadata'){
       callLive = true; callStarting = false; rehuTimerStart(); rehuCallStatus('Listening...'); rehuStartMic();
+      rehuChime(true);
     }
     else if(m.type === 'audio'){ rehuPlayPCM(m.audio_event && m.audio_event.audio_base_64); }
     else if(m.type === 'agent_response'){
       const raw = m.agent_response_event && m.agent_response_event.agent_response;
       const full = rehuStrip(raw);
-      if(full) rehuCaption('Rehu: ' + full);
+      if(full) rehuKaraoke(full);
       if(rehuWantsConnect(raw, full)){
         const links = $id('rehuCallLinks');
         if(!links.innerHTML) links.innerHTML = rehuConnectHTML();
@@ -1244,14 +1363,21 @@ async function rehuStartCall(){
       if(t) rehuCaption('You: ' + t);
     }
     else if(m.type === 'interruption'){ rehuStopPlayback(); if(callLive) rehuCallStatus('Listening...'); }
+    else if(m.type === 'agent_response_correction'){
+      const raw = m.agent_response_correction_event && m.agent_response_correction_event.corrected_agent_response;
+      const full = rehuStrip(raw);
+      if(full) rehuCaption('Rehu: ' + full);
+    }
     else if(m.type === 'ping'){ try{ ws.send(JSON.stringify({type:'pong', event_id: m.ping_event && m.ping_event.event_id})); }catch(e){} }
   };
-  ws.onclose = ()=>{ callStarting = false; if(gen === callGen && callLive){ callLive = false; rehuCallStatus('Call ended'); } };
+  ws.onclose = ()=>{ callStarting = false; if(gen === callGen && callLive){ callLive = false; rehuCallStatus('Call ended'); rehuKaraStop(true); rehuChime(false); } };
   ws.onerror = ()=>{ callStarting = false; if(gen === callGen) rehuCallStatus('Connection problem — please try again.'); };
 }
 function rehuStopCall(silent){
+  const wasActive = callLive || callStarting;
   callGen++;
   callLive = false; callStarting = false;
+  if(!silent && wasActive) rehuChime(false);
   clearInterval(rehuCallInt); rehuCallInt = null;
   if(callWS){ try{ callWS.close(); }catch(e){} callWS = null; }
   if(callProc){ try{ callProc.disconnect(); }catch(e){} callProc = null; }
