@@ -72,7 +72,7 @@ nav.main a:hover::after{transform:scaleX(1);transform-origin:left}
 .ph-wrap{position:relative}
 .ph-wrap img{height:clamp(340px,44vw,600px);width:auto;filter:drop-shadow(0 24px 44px rgba(0,0,0,.18))}
 .ph-wrap img.color{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;clip-path:inset(100% 0 0 0);transition:clip-path 1.05s cubic-bezier(.65,0,.25,1)}
-.hero-photo:hover .ph-wrap img.color{clip-path:inset(0% 0 0 0)}
+@media(hover:hover) and (pointer:fine){.hero-photo:hover .ph-wrap img.color{clip-path:inset(0% 0 0 0)}}
 .hero-bottom{position:relative;z-index:3;display:flex;justify-content:space-between;align-items:flex-end;gap:30px;margin-top:clamp(-190px,-12vw,-84px);padding-bottom:52px}
 .hero-role{max-width:340px}
 .hero-role h2{font-family:'Archivo';font-size:clamp(21px,2vw,27px);font-weight:700;letter-spacing:-.01em;margin-bottom:10px}
@@ -195,13 +195,9 @@ footer button:hover{color:#000}
 .rehu-act:hover .ring{transform:translateY(-3px) scale(1.06);box-shadow:0 16px 30px rgba(20,40,160,.45),inset 0 0 0 3px rgba(255,255,255,.1)}
 .rehu-act .ring svg{width:24px;height:24px}
 .rehu-act label{font-size:10.5px;font-weight:700;letter-spacing:.05em;color:#fff;background:#0d1330;border:1.5px solid #2f5bff;padding:2.5px 11px;border-radius:100px;cursor:pointer}
-#rehuBot{position:relative;cursor:grab;width:118px;transition:transform .3s;touch-action:none;user-select:none;-webkit-user-select:none}
+#rehuBot{position:relative;cursor:pointer;width:118px;transition:transform .3s;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 #rehuBot:hover{transform:scale(1.03)}
-body.rehu-dragging,body.rehu-dragging *{cursor:grabbing!important}
-body.rehu-dragging #rehuBot{transform:scale(1.05)}
 body.rehu-native .cursor-dot,body.rehu-native .cursor-ring{opacity:0!important}
-#rehuWidget.flip .rehu-panel{bottom:auto;top:calc(100% + 16px);transform-origin:top right;transform:translateY(-16px) scale(.96)}
-#rehuWidget.flip .rehu-panel.open{transform:translateY(0) scale(1)}
 #rehuBot svg{width:100%;height:auto;display:block;filter:drop-shadow(0 14px 20px rgba(15,25,80,.22))}
 .rehu-name{position:absolute;left:50%;transform:translateX(-50%);bottom:-9px;background:#0d1330;color:#fff;border:1.5px solid #2f5bff;font-size:11px;font-weight:700;letter-spacing:.06em;padding:2.5px 13px;border-radius:100px}
 .rehu-panel{position:absolute;right:0;bottom:calc(100% + 16px);width:min(362px,92vw);background:#fff;border-radius:26px;box-shadow:0 34px 80px rgba(8,12,40,.35);border:1px solid #eceef4;overflow:hidden;opacity:0;pointer-events:none;transform:translateY(16px) scale(.96);transform-origin:bottom right;transition:opacity .38s,transform .38s cubic-bezier(.22,1,.36,1)}
@@ -289,6 +285,8 @@ body.rehu-native .cursor-dot,body.rehu-native .cursor-ring{opacity:0!important}
   nav.main{display:none}
   .hero{padding:22px 20px 0}
   .hero-name .row{font-size:18vw}
+  .ph-wrap{width:min(420px,100%)}
+  .ph-wrap img{width:100%;height:auto}
   .hero-bottom{flex-direction:column;align-items:flex-start;margin-top:16px}
   .hero-socials{flex-direction:row;flex-wrap:wrap;text-align:left}
   .hero-socials a{justify-content:flex-start}
@@ -932,10 +930,8 @@ setInterval(()=>{
   if($id('rehuChatPanel').classList.contains('open') || $id('rehuCallPanel').classList.contains('open')) return;
   rehuSetExpr(['happy','thinking','wink','happy','shy'][Math.floor(Math.random()*5)], true);
 }, 16000);
-/* click: cycle expressions (a drag does not count as a click) */
-let rehuJustDragged = false;
+/* click: cycle expressions */
 $id('rehuBot').addEventListener('click', ()=>{
-  if(rehuJustDragged){ rehuJustDragged = false; return; }
   rehuIdx = (rehuIdx + 1) % REHU_ORDER.length;
   rehuLockUntil = Date.now() + 6000;
   rehuSetExpr(REHU_ORDER[rehuIdx]);
@@ -948,57 +944,15 @@ const rehuWidgetEl = $id('rehuWidget');
 rehuWidgetEl.addEventListener('mouseenter', ()=>document.body.classList.add('rehu-native'));
 rehuWidgetEl.addEventListener('mouseleave', ()=>document.body.classList.remove('rehu-native'));
 
-/* drag Rehu anywhere on the screen; position is remembered */
-(function(){
-  const bot = $id('rehuBot'), w = rehuWidgetEl;
-  function clampPos(l, t){
-    const r = w.getBoundingClientRect();
-    return [Math.max(-r.width + 60, Math.min(l, innerWidth - 60)),
-            Math.max(0, Math.min(t, innerHeight - 50))];
-  }
-  function place(l, t){
-    const c = clampPos(l, t);
-    w.style.left = c[0] + 'px'; w.style.top = c[1] + 'px';
-    w.style.right = 'auto'; w.style.bottom = 'auto';
-    return c;
-  }
-  try{
-    const saved = JSON.parse(localStorage.getItem('rehu-pos') || 'null');
-    if(saved) place(saved[0], saved[1]);
-  }catch(e){}
-  let sx = 0, sy = 0, ox = 0, oy = 0, dragging = false, moved = false;
-  bot.addEventListener('pointerdown', e=>{
-    const r = w.getBoundingClientRect();
-    place(r.left, r.top);
-    sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
-    dragging = true; moved = false;
-    bot.setPointerCapture(e.pointerId);
-  });
-  bot.addEventListener('pointermove', e=>{
-    if(!dragging) return;
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    if(!moved && Math.hypot(dx, dy) < 6) return;
-    if(!moved){ moved = true; document.body.classList.add('rehu-dragging'); rehuClosePanel(chatPanel); if(callLive || callStarting) rehuHideCallPanel(); else rehuClosePanel(callPanel); }
-    place(ox + dx, oy + dy);
-  });
-  function endDrag(){
-    if(!dragging) return;
-    dragging = false;
-    document.body.classList.remove('rehu-dragging');
-    if(moved){
-      rehuJustDragged = true;
-      const r = w.getBoundingClientRect();
-      try{ localStorage.setItem('rehu-pos', JSON.stringify([r.left, r.top])); }catch(e){}
-      rehuSay('I\u2019m here now!', 1800);
-    }
-  }
-  bot.addEventListener('pointerup', endDrag);
-  bot.addEventListener('pointercancel', endDrag);
-  window.addEventListener('resize', ()=>{
-    if(w.style.left){ const r = w.getBoundingClientRect(); place(r.left, r.top); }
-    [chatPanel, callPanel].forEach(p=>{ if(p.classList.contains('open')) rehuFitPanel(p); });
-  });
-})();
+/* Rehu is fixed at the bottom-right — no dragging, no remembered position.
+   Clear any position saved by the old draggable version so the widget
+   always returns to the bottom-right corner. */
+try{ localStorage.removeItem('rehu-pos'); }catch(e){}
+rehuWidgetEl.style.left = ''; rehuWidgetEl.style.top = '';
+rehuWidgetEl.style.right = ''; rehuWidgetEl.style.bottom = '';
+window.addEventListener('resize', ()=>{
+  [chatPanel, callPanel].forEach(p=>{ if(p.classList.contains('open')) rehuFitPanel(p); });
+});
 /* greeting */
 gsap.delayedCall(1.6, ()=>rehuSay('Hello! I\u2019m Rehu. Click me!', 3400));
 
@@ -1026,10 +980,7 @@ function rehuOpenPanel(panel){
     else rehuClosePanel(panel);
     return;
   }
-  /* open on whichever side of Rehu has more room */
-  const w = rehuWidgetEl.getBoundingClientRect();
-  const spaceAbove = w.top - 16, spaceBelow = innerHeight - w.bottom - 16;
-  rehuWidgetEl.classList.toggle('flip', panel.offsetHeight > spaceAbove && spaceBelow > spaceAbove);
+  /* panel opens above the fixed bottom-right widget */
   panel.classList.add('open'); panel.setAttribute('aria-hidden','false');
   rehuFitPanel(panel);
 }
